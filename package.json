@@ -1,0 +1,13 @@
+{
+  "name": "pi-model-audio",
+  "version": "0.1.0",
+  "description": "Audio-generation support for pi: an audiogen CLI bundled with a skill (bash-invoked, no registered tool) that talks to Google Lyria (music, Interactions API) and ByteDance Seed-Audio 1.5 (speech, voice cloning, stem separation, video dubbing, Volcengine Ark) — zero dependencies, content-addressed files, PI_AUDIOGEN_FILE markers.",
+  "keywords": ["pi-package"],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test"
+  },
+  "pi": {
+    "skills": ["./skills/audiogen"]
+  }
+}

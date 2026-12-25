@@ -1,0 +1,122 @@
+# LiteLLM pass-through endpoint for ByteDance Seed-Audio 1.5 (Volcengine Ark),
+# consumed by the audiogen CLI of pi-model-audio.
+#
+# Why: Ark's contents-generations API is not an OpenAI-compatible endpoint, so
+# it can be exposed through LiteLLM as a pass-through. By default audiogen calls
+# the official Google and Volcengine Ark URLs directly; to route both channels
+# through your LiteLLM gateway, set `geminiBaseUrl` and `seedAudioUrl` in
+# ~/.pi/agent/pi-model-audio.json:
+#
+#   geminiBaseUrl = https://<gateway>/v1beta
+#   seedAudioUrl  = https://<gateway>/volcengine/api/v3/contents/generations
+#
+# The CLI authenticates to the gateway with `Authorization: Bearer <apiKey>`
+# (the gateway key). The pass-through replaces that header with the Ark key on
+# the upstream hop. Artifact URLs in the response (audios / video_url /
+# subtitles) point at Ark's storage and are downloaded by the CLI with a bare
+# fetch — never with an Authorization header — so no gateway key leaks there.
+#
+# Reference: Seed-Audio 1.5 model id `doubao-seed-audio-1-5-261128`;
+# Ark region cn-beijing; request body and response shape are documented in
+# ../README.md.
+
+# =============================================================================
+# 1) config.yaml (static configuration) — current LiteLLM schema
+#    (PassThroughGenericEndpoint: path / target / headers / include_subpath /
+#    methods / auth / timeout)
+# =============================================================================
+general_settings:
+  pass_through_endpoints:
+    - id: volcengine-seed-audio
+      path: /volcengine/api/v3/contents/generations
+      target: https://ark.cn-beijing.volces.com/api/v3/contents/generations
+      methods: ["POST"]
+      auth: true                      # require a valid gateway key (master key or virtual key)
+      include_subpath: false          # exact path only — nothing else is forwarded to Ark
+      timeout: 900                    # upstream seconds; dubbing is a 10-minute-class job
+      headers:
+        Authorization: "Bearer os.environ/ARK_API_KEY"   # resolved from the proxy's environment
+        Content-Type: "application/json"
+      display_name: "Volcengine Ark — Seed-Audio 1.5"
+
+# The proxy process needs the Ark key in its environment:
+#   ARK_API_KEY=<volcengine ark api key>
+
+# Legacy LiteLLM releases (<= 1.5x) use the older key names for the same
+# endpoint; keep whichever block your proxy version accepts:
+#
+# general_settings:
+#   pass_through_endpoints:
+#     - path_prefix: /volcengine/api/v3/contents/generations
+#       target_url: https://ark.cn-beijing.volces.com/api/v3/contents/generations
+#       forward_headers: false
+#       headers:
+#         Authorization: "Bearer os.environ/ARK_API_KEY"
+#         Content-Type: "application/json"
+
+# =============================================================================
+# 2) Admin API (runtime configuration, stored in the DB) — equivalent to above
+# =============================================================================
+# Create the endpoint:
+#
+#   curl -sS -X POST "$LITELLM_URL/config/pass_through_endpoint" \
+#     -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+#     -H "Content-Type: application/json" \
+#     -d '{
+#           "id": "volcengine-seed-audio",
+#           "path": "/volcengine/api/v3/contents/generations",
+#           "target": "https://ark.cn-beijing.volces.com/api/v3/contents/generations",
+#           "methods": ["POST"],
+#           "auth": true,
+#           "include_subpath": false,
+#           "timeout": 900,
+#           "headers": {
+#             "Authorization": "Bearer os.environ/ARK_API_KEY",
+#             "Content-Type": "application/json"
+#           },
+#           "display_name": "Volcengine Ark — Seed-Audio 1.5"
+#         }'
+#
+# Inspect / delete:
+#
+#   curl -sS "$LITELLM_URL/config/pass_through_endpoint" -H "Authorization: Bearer $LITELLM_MASTER_KEY"
+#   curl -sS -X DELETE "$LITELLM_URL/config/pass_through_endpoint" \
+#     -H "Authorization: Bearer $LITELLM_MASTER_KEY" -H "Content-Type: application/json" \
+#     -d '{"id": "volcengine-seed-audio"}'
+#
+# When calls are made with a team-scoped virtual key, also allow the route for
+# that team (metadata.allowed_passthrough_routes — keep existing metadata and
+# routes when updating):
+#
+#   curl -sS -X POST "$LITELLM_URL/team/update" \
+#     -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+#     -H "Content-Type: application/json" \
+#     -d '{ "team_id": "<team id>",
+#           "metadata": { "allowed_passthrough_routes": ["/volcengine"] } }'
+#
+# Smoke test through the gateway (the CLI does exactly this request; Seed-Audio
+# requires spoken lines in the prompt, otherwise Ark returns
+# 400 SpeechContentNotSpecifiedByPrompt):
+#
+#   curl -sS -X POST "$LITELLM_URL/volcengine/api/v3/contents/generations" \
+#     -H "Authorization: Bearer $GATEWAY_KEY" -H "Content-Type: application/json" \
+#     -d '{ "model": "doubao-seed-audio-1-5-261128",
+#           "content": [{ "type": "text", "text": "用自然温暖的语气朗读：欢迎体验豆包音频生成 1.5。" }],
+#           "output_format": "mp3" }'
+#   → { "content": { "audios": [{ "url": "https://..." }] }, "usage": { "duration_ms": ... } }
+
+# =============================================================================
+# 3) Client side (~/.pi/agent/pi-model-audio.json) — point each channel at
+#    your gateway explicitly (leaving them unset uses the official APIs):
+# =============================================================================
+# {
+#   "apiKey": "<gateway key>",
+#   "model": "lyria-3.5",
+#   "audioDir": "~/.pi/audio",
+#   "geminiBaseUrl": "https://<gateway>/v1beta",
+#   "seedAudioUrl": "https://<gateway>/volcengine/api/v3/contents/generations"
+# }
+#
+# Per-channel env overrides:
+#   PI_AUDIOGEN_GEMINI_BASE_URL / PI_AUDIOGEN_GEMINI_API_KEY
+#   PI_AUDIOGEN_SEED_AUDIO_URL  / PI_AUDIOGEN_SEED_AUDIO_API_KEY
